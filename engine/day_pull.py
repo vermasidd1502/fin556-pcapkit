@@ -217,7 +217,19 @@ def do_nq_night(day, a, raw):
 def remote_files(a, remote, day, t0, t1):
     """Same selection as select_files, but listing a cloud folder with `rclone lsf` (names only)."""
     out = []
+    # which day folders exist? (Box answers 403, not "not found", for a missing folder in a read-only share)
+    have = None
+    for attempt in range(4):
+        r = subprocess.run([a.rclone, "lsf", "--dirs-only", "--retries", "5", remote], capture_output=True, text=True)
+        if r.returncode == 0:
+            have = {x.strip("/") for x in r.stdout.split()}
+            break
+        time.sleep(30 * (attempt + 1))
+    if have is None:
+        raise RuntimeError(f"cloud listing failed for {remote}: {r.stderr.strip()[-160:]}")
     for dd in (day - timedelta(days=1), day, day + timedelta(days=1)):
+        if f"{dd:%Y%m%d}" not in have:
+            continue
         r = None
         for attempt in range(4):                      # transient network/auth errors: retry with backoff
             r = subprocess.run([a.rclone, "lsf", "--files-only", "--retries", "5", f"{remote}/{dd:%Y%m%d}"],

@@ -9,6 +9,7 @@ header at each file boundary. Exit code = the parser's exit code (non-zero if an
 """
 import argparse
 import subprocess
+import time
 import sys
 
 import zstandard
@@ -33,20 +34,38 @@ def main():
             # read through the parent folder + exact-name filter: opening a file path directly makes rclone run an
             # upload-permission check, which read-only (viewer) shares refuse with 403
             folder, name = path.rsplit("/", 1)
-            dl = subprocess.Popen([a.rclone, "cat", "--retries", "5", "--low-level-retries", "20", folder, "--include", name],
-                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            src = dl.stdout
-            if path.endswith(".zst"):
-                src = zstandard.ZstdDecompressor().stream_reader(dl.stdout, read_across_frames=True)
-            while True:
-                c = src.read(CHUNK)
-                if not c:
+            written, ok, err = 0, False, ""
+            for attempt in range(5):                    # a dropped/empty stream is retried; already-fed bytes are skipped
+                dl = subprocess.Popen([a.rclone, "cat", "--retries", "5", "--low-level-retries", "20", folder,
+                                       "--include", name], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                src = dl.stdout
+                if path.endswith(".zst"):
+                    src = zstandard.ZstdDecompressor().stream_reader(dl.stdout, read_across_frames=True)
+                pos = 0
+                try:
+                    while True:
+                        c = src.read(CHUNK)
+                        if not c:
+                            break
+                        if pos + len(c) > written:          # only feed bytes the parser has not seen yet
+                            parser.stdin.write(c[max(0, written - pos):])
+                            written = pos + len(c)
+                        pos += len(c)
+                except zstandard.ZstdError as e:            # truncated download
+                    err = str(e)
+                    dl.kill()
+                rc_dl = dl.wait()
+                if rc_dl == 0 and pos > 0 and not err:
+                    ok = True
                     break
-                parser.stdin.write(c)
-            if dl.wait() != 0:
+                err = err or dl.stderr.read().decode(errors="replace").strip()[-200:] or "empty stream"
+                print(f"  box_feed: file {n}/{len(files)} attempt {attempt + 1} failed ({err}); retrying",
+                      file=sys.stderr, flush=True)
+                err = ""
+                time.sleep(20 * (attempt + 1))
+            if not ok:
                 failed = True
-                print(f"  box_feed: download failed for file {n}/{len(files)}: "
-                      f"{dl.stderr.read().decode(errors='replace').strip()[-200:]}", file=sys.stderr, flush=True)
+                print(f"  box_feed: download failed for file {n}/{len(files)} after 5 attempts", file=sys.stderr, flush=True)
                 break
             print(f"  box_feed: fed file {n}/{len(files)}", file=sys.stderr, flush=True)
         parser.stdin.close()
