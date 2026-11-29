@@ -10,6 +10,9 @@ Typical use (all defaults are the team-8 settings; override any flag on the comm
   grep -E 'start:|ok |READY|SHIPPED|INCOMPLETE|WAIT|STOP|ALL DONE' ~/myproject/overnight.log | tail
 
 Day order: --center 20250402 pulls the tariff date first, then +1, -1, +2, -2 ... trading days.
+--remote flat (one folder, no tars): finished days are written straight into <work>; each finished day is recorded
+in the state file at once and listed in <work>/EXPORT_LIST.txt. Download those files directly from <work>, then delete
+them; when the disk is full the job waits for that. Nothing is copied or packed, so nothing is stored twice.
 State file: finished days, permanently skipped days (no data on the VM) and batch records. Days whose parser failed
 are NOT recorded, so the next run retries them.
 Prints counts, sizes and timings only - never data rows.
@@ -107,6 +110,9 @@ class State:
         self._append(f"batch {n} {' '.join(days)}\n" + "".join(f"{d}\n" for d in days))
         self.done.update(days); self.last_batch = n
 
+    def mark_done(self, day):
+        self._append(f"{day}\n"); self.done.add(day)
+
     def mark_skip(self, day, reason):
         self._append(f"{SKIP_MARK}{day} {reason}\n"); self.skipped.add(day)
 
@@ -124,7 +130,7 @@ def wait_until(cond, what, a):
 def ship(a, stage, n):
     """Pack staged files into one tar (adding then deleting each file, so the disk peak is one file) and hand it off."""
     files = sorted(f for f in os.listdir(stage) if os.path.isfile(os.path.join(stage, f)))
-    if a.remote == "keep":                                   # local run: finished days simply stay in the stage folder
+    if a.remote in ("keep", "flat"):                         # files stay where they are (flat: exported by hand): finished days simply stay in the stage folder
         return True
     if a.remote == "hold":
         ready = os.path.join(a.work, "ready"); os.makedirs(ready, exist_ok=True)
@@ -164,7 +170,7 @@ def main():
                     help="center = tariff day outward (default); edges = Feb 3 / Apr 30 inward (teammate split)")
     ap.add_argument("--work", default=D["work"])
     ap.add_argument("--state", default=D["state"])
-    ap.add_argument("--remote", default=D["remote"], help="'hold' (download by hand), 'keep' (local run) or an rclone remote:path")
+    ap.add_argument("--remote", default=D["remote"], help="'flat' (one folder, export files directly), 'hold' (tars in ready/), 'keep' (local run) or rclone remote:path")
     ap.add_argument("--batch-gb", type=float, default=D["batch_gb"], help="ship when staging reaches this (or disk is low)")
     ap.add_argument("--min-free-gb", type=float, default=D["min_free_gb"], help="hard disk floor")
     ap.add_argument("--day-gb", type=float, default=D["day_gb"], help="disk reserved per day running in parallel")
@@ -187,7 +193,7 @@ def main():
     ap.add_argument("--wait-note-s", type=int, default=D["wait_note_s"])
     ap.add_argument("--puller", default=os.path.join(HERE, "day_pull.py"), help=argparse.SUPPRESS)
     a = ap.parse_args()
-    if a.remote not in ("hold", "keep") and not os.access(a.rclone, os.X_OK):
+    if a.remote not in ("hold", "keep", "flat") and not os.access(a.rclone, os.X_OK):
         sys.exit(f"rclone not found at {a.rclone}")
 
     secids = [s.strip() for s in a.extra_secids.split(",") if s.strip()]
@@ -197,15 +203,35 @@ def main():
     iex_python = a.iex_python if a.iex_python and os.access(a.iex_python, os.X_OK) else ""
     key = "nq_night_" if a.nq_night else "ticks_"            # a day is complete once this file exists (written last)
 
-    stage = os.path.join(a.work, "stage"); os.makedirs(stage, exist_ok=True)
-    shutil.rmtree(os.path.join(stage, "raw"), ignore_errors=True)
+    flat = a.remote == "flat"
+    stage = a.work if flat else os.path.join(a.work, "stage"); os.makedirs(stage, exist_ok=True)
+    for f in os.listdir(stage):                               # temp pipe folders of killed runs (hold no data)
+        if f == "raw" or f.startswith(".pipes_"):
+            shutil.rmtree(os.path.join(stage, f), ignore_errors=True)
     staged = {f[len(key):len(key) + 8] for f in os.listdir(stage) if f.startswith(key)}
     for f in os.listdir(stage):                               # leftovers of half-finished days
         p = os.path.join(stage, f)
-        if os.path.isfile(p) and not any(d in f for d in staged):
-            os.remove(p)
+        if os.path.isfile(p) and f.endswith((".parquet", ".csv", ".part")) and not any(d in f for d in staged):
+            log(f"removed partial file {f}"); os.remove(p)
+
+    def export_list():
+        """flat mode: EXPORT_LIST.txt = finished days now in the folder, with their files and sizes"""
+        if not flat:
+            return
+        days = sorted({f[len(key):len(key) + 8] for f in os.listdir(stage) if f.startswith(key)})
+        with open(os.path.join(stage, "EXPORT_LIST.txt.tmp"), "w") as fh:
+            fh.write(f"# updated {datetime.now():%m-%d %H:%M}; free {free_gb(stage):.1f} GB. "
+                     "Download these files, then delete them (rm <folder>/*_YYYYMMDD.parquet).\n")
+            for d in days:
+                fs = sorted(f for f in os.listdir(stage) if d in f and f.endswith(".parquet"))
+                gb = sum(os.path.getsize(os.path.join(stage, f)) for f in fs) / 1e9
+                fh.write(f"{d}  {gb:.2f} GB  {' '.join(fs)}\n")
+        os.replace(os.path.join(stage, "EXPORT_LIST.txt.tmp"), os.path.join(stage, "EXPORT_LIST.txt"))
 
     st = State(a.state)
+    if flat:
+        for d in staged - st.done:                            # finished before a crash: record them now
+            st.mark_done(d)
     if a.skip_days_file and os.path.exists(a.skip_days_file):  # days already pulled elsewhere / before a cleanup
         st.done |= {w for l in open(a.skip_days_file) for w in l.split() if w.isdigit() and len(w) == 8}
     if a.start_batch:
@@ -218,7 +244,7 @@ def main():
 
     def flush(force):
         nonlocal staged
-        if not os.listdir(stage):
+        if flat or not os.listdir(stage):
             return
         gb = du_gb(stage)
         if not force and gb < a.batch_gb:
@@ -251,8 +277,10 @@ def main():
         if room() < 1:
             flush(force=True)                                 # ship only when not even one more day fits
         if room() < 1:
-            wait_until(lambda: room() >= 1, f"for disk (free {free_gb(a.work):.1f} GB; download+delete waiting tars in "
-                       f"{os.path.join(a.work, 'ready')} or wait for other users to free space)", a)
+            export_list()
+            where = f"export+delete the days in {stage}/EXPORT_LIST.txt" if flat else \
+                f"download+delete waiting tars in {os.path.join(a.work, 'ready')}"
+            wait_until(lambda: room() >= 1, f"for disk (free {free_gb(a.work):.1f} GB; {where})", a)
         group = todo[i:i + max(1, min(a.jobs, room(), len(todo) - i))]
         t0 = time.time(); procs = {}
         for d in group:
@@ -268,9 +296,11 @@ def main():
             procs[d] = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         outs = {d: p.communicate() for d, p in procs.items()}  # blocks until the whole group is done
         secs = time.time() - t0
-        for f in os.listdir(stage):                           # per-day parser logs are not kept
+        for f in os.listdir(stage):                           # per-day parser logs and pipe folders are not kept
             if f.startswith("log_"):
                 os.remove(os.path.join(stage, f))
+            elif f.startswith(".pipes_") and f[7:15] in group:
+                shutil.rmtree(os.path.join(stage, f), ignore_errors=True)
         for d in group:
             out, err = outs[d]
             for line in out.splitlines():
@@ -278,6 +308,8 @@ def main():
                     log(line)
             if os.path.exists(os.path.join(stage, f"{key}{d}.parquet")):
                 staged.add(d)
+                if flat:
+                    st.mark_done(d)
                 day_gb = sum(os.path.getsize(os.path.join(stage, f)) for f in os.listdir(stage) if d in f) / 1e9
                 sizes.append(day_gb)
                 log(f"{d}: ok in {secs:.0f}s ({len(group)} in parallel); day {day_gb:.2f} GB; staged {du_gb(stage):.2f} GB; "
@@ -297,8 +329,10 @@ def main():
                     log(f"INCOMPLETE {d} | parse failed twice; left for the next run: {(err or out).strip()[-160:]}")
             i += 1
         flush(force=False)
+        export_list()
     flush(force=True)
-    log("ALL DONE")
+    export_list()
+    log("ALL DONE" + (f" - export the days in {stage}/EXPORT_LIST.txt" if flat else ""))
 
 
 if __name__ == "__main__":
