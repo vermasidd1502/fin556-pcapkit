@@ -191,16 +191,73 @@ test/make_fake_pcaps.py      synthetic captures for testing without licensed dat
 - Shared as a starting point by FIN 556 students. Use at your own risk; you are responsible for following the
   course and data rules. Credit appreciated if you reuse it.
 
-## Parse chosen days on a lab VM (CME or IEX)
+## Teammate guide: get CME or IEX for chosen days, with Claude on the lab VM
 
-`overnight.py --days` parses an exact list of days, one at a time, into one folder (`--remote flat`): no tars,
-nothing stored twice, each finished day recorded at once and listed in `EXPORT_LIST.txt`.
+You type the dates; Claude on the VM parses them one day at a time into one folder, tells you when a day is ready,
+and deletes nothing until you confirm you downloaded it. Claude never shows market data in the chat - only counts,
+sizes and times (the exchange data is licensed for UIUC coursework).
 
-1. `git clone https://github.com/vermasidd1502/fin556-pcapkit` (or download the repo as a zip), copy `engine/` to `~/myproject/team8/engine`
-   and `vm/CLAUDE.md` to `~/myproject/CLAUDE.md` on the VM.
-2. Simplest: `bash ~/myproject/team8/engine/get_days.sh cme 20250331 20250403 20250404` (any dates; `... get_days.sh status` for progress).
-   Or start `claude` in `~/myproject` and tell it: *"Follow CLAUDE.md. Check SPACE, INSTALL, then START CME for days
-   20250331,20250403,20250404."*
-3. Say `status`, `check`, and `exported <days>` after downloading and uploading the files to Box.
+### 1. Set up (once, in the VM terminal)
+```bash
+cd ~ && git clone https://github.com/vermasidd1502/fin556-pcapkit.git
+mkdir -p ~/myproject/team8 && cp -r ~/fin556-pcapkit/engine ~/myproject/team8/ && cp ~/fin556-pcapkit/vm/CLAUDE.md ~/myproject/CLAUDE.md
+cd ~/myproject && claude
+```
+(No internet on the VM? Upload `team8_agent.zip` from a teammate instead and unzip it in `~/myproject`.)
+Later updates: `cd ~/fin556-pcapkit && git pull && cp -r engine ~/myproject/team8/`.
 
-Rules for VM Claude (no data in chat, 1.5 GB disk floor, delete only after export) are in `vm/CLAUDE.md`.
+### 2. Talk to it
+Ask anything first - *"explain the process"*, *"what will this cost in disk?"*. Then the usual flow:
+
+**You:** `get CME for 20250331 20250403 20250404`
+
+**Claude** (example of the expected style):
+> **Started CME for 3 days**, one at a time.
+>
+> | | |
+> |---|---|
+> | Folder | `/student_work/<netid>/cme_out` (most free space: 41 GB) |
+> | Order | Mar 31 → Apr 3 → Apr 4 |
+> | Time | ~1 h per day, ~3 h total |
+>
+> Say `status` any time. Nothing is deleted until you say `exported <days>`.
+
+**You:** `status`
+
+**Claude:**
+> **1 of 3 days done.** Running Apr 3 now; ~2 h left.
+>
+> | Day | State | Size |
+> |---|---|---|
+> | Mar 31 | ✅ ready to download | 4.6 GB |
+> | Apr 3 | 🔄 parsing | - |
+> | Apr 4 | ⏳ waiting | - |
+>
+> Free disk: 36 GB.
+
+**You:** `check`
+
+**Claude:**
+> **Mar 31: both files open and have rows** - `cme_depth` 62.9 M rows, `ticks` 70.1 M rows.
+> Download them: Guacamole (Ctrl+Option+Shift on Mac) → `cme_out` → each `*_20250331.parquet` → upload to the team Box folder.
+> Then say `exported 20250331`.
+
+**You:** `exported 20250331`
+
+**Claude:**
+> **Deleted Mar 31 from the VM** (4.6 GB freed; free disk now 41 GB). It stays recorded as done and won't be parsed again.
+
+(Numbers above are illustrative.) Other things you can say: `left` (days not done yet), `stop`, `get IEX for ...`.
+
+### 3. Things that are normal
+- **"skipped (no data on the VM)"**: the VM has no folder for that date (`/db_pcaps/glbx_pcaps/<date>`). Apr 8-9 never
+  have CME. Tell Siddharth; don't rerun.
+- **Waiting for disk**: the job pauses when space runs out and continues after you export and delete finished days.
+- Only one parse runs at a time. CME needs ~3-5 GB free per day being parsed.
+
+### 4. Without Claude
+```bash
+bash ~/myproject/team8/engine/get_days.sh cme 20250331 20250403 20250404   # start (any dates; or iex)
+bash ~/myproject/team8/engine/get_days.sh status                           # progress + days ready to download
+```
+Output is `<folder>/cme_out/*.parquet`, listed in `EXPORT_LIST.txt`. Delete a day only after its files are in Box.
