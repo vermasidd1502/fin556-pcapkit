@@ -19,7 +19,11 @@ ticks_<day>.parquet (trades + top of book). A day counts as done only when its t
 recorded in the state file and listed in OUT/EXPORT_LIST.txt. Half-finished files are removed on the next start.
 No CME on the VM for 20250408 and 20250409 (they are skipped). 20250404 CME may be partial.
 
-## 3. Commands (OUT = ~/myproject/cme_out, or /student_work/$USER/cme_out if home is full)
+## 3. Commands
+EASIEST: bash ~/myproject/team8/engine/get_days.sh cme 20250331 20250403 20250404   (any dates; picks the folder with
+  the most space, installs if needed, starts in the background). Progress: bash ~/myproject/team8/engine/get_days.sh status
+  A day reported 'skipped (no data on the VM)' has no folder under /db_pcaps/glbx_pcaps/<day>; tell the user.
+ (OUT = ~/myproject/cme_out, or /student_work/$USER/cme_out if home is full)
 SPACE (first): df -h ~ /student_work/$USER 2>/dev/null   -> use the place with >= 8 GB free; tell the user.
 INSTALL (once): cd ~/myproject/team8/engine && bash build.sh && g++ -O3 -std=c++17 -o itch_noii itch_noii.cpp
   python3 -c "import pyarrow, zstandard" || pip3 install --user pyarrow zstandard

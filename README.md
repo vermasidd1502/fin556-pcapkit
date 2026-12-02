@@ -198,7 +198,8 @@ nothing stored twice, each finished day recorded at once and listed in `EXPORT_L
 
 1. `git clone https://github.com/vermasidd1502/fin556-pcapkit` (or download the repo as a zip), copy `engine/` to `~/myproject/team8/engine`
    and `vm/CLAUDE.md` to `~/myproject/CLAUDE.md` on the VM.
-2. Start `claude` in `~/myproject` and tell it: *"Follow CLAUDE.md. Check SPACE, INSTALL, then START CME for days
+2. Simplest: `bash ~/myproject/team8/engine/get_days.sh cme 20250331 20250403 20250404` (any dates; `... get_days.sh status` for progress).
+   Or start `claude` in `~/myproject` and tell it: *"Follow CLAUDE.md. Check SPACE, INSTALL, then START CME for days
    20250331,20250403,20250404."*
 3. Say `status`, `check`, and `exported <days>` after downloading and uploading the files to Box.
 
