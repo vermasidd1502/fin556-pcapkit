@@ -184,6 +184,7 @@ def main():
     ap.add_argument("--venues", default="xnas,glbx,iex", help="feeds to parse; e.g. xnas for a Nasdaq-only local run")
     ap.add_argument("--xnas-remote", default="", help="Nasdaq captures from an rclone remote, e.g. box:db/xnas_pcaps")
     ap.add_argument("--headroom-gb", type=float, default=0.5, help="extra space kept above the floor when deciding to start a day")
+    ap.add_argument("--days", default="", help="exact days to parse, e.g. 20250331,20250403,20250404 (overrides --from/--to)")
     ap.add_argument("--skip-days-file", default="", help="extra list of days already done (one YYYYMMDD per line); never re-pulled")
     ap.add_argument("--start-batch", type=int, default=0, help="next batch number to use (if the state file was lost)")
     ap.add_argument("--nq-night", action="store_true", help="NQ-only overnight pass; use its own --work and --state")
@@ -236,7 +237,9 @@ def main():
         st.done |= {w for l in open(a.skip_days_file) for w in l.split() if w.isdigit() and len(w) == 8}
     if a.start_batch:
         st.last_batch = max(st.last_batch, a.start_batch - 1)
-    left = [d for d in weekdays(a.d0, a.d1) if d not in st.done | st.skipped | staged]
+    wanted = sorted({x for x in a.days.replace(",", " ").split() if x.isdigit() and len(x) == 8}) if a.days \
+        else weekdays(a.d0, a.d1)
+    left = [d for d in wanted if d not in st.done | st.skipped | staged]
     todo = edges_in(left) if a.order == "edges" else center_out(left, a.center)
     log(f"start: {len(todo)} days to pull, {len(staged)} staged, {len(st.done)} done, {len(st.skipped)} skipped; "
         f"free {free_gb(a.work):.1f} GB; jobs {a.jobs}; cme port {a.cme_port}; extra contracts {secids.count('=')}; "
