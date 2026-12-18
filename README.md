@@ -13,6 +13,7 @@ data is licensed for coursework and never leaves approved storage.
 - [What it produces](#what-it-produces)
 - [How it works](#how-it-works)
 - [Quick start](#quick-start-on-the-lab-vm)
+- [CME direct runner](#cme-futures-direct-runner-current-method-dec-2026)
 - [Running the full pull](#running-the-full-pull-unattended)
 - [Output tables](#output-tables)
 - [Timestamps](#timestamps)
@@ -109,6 +110,32 @@ nohup python overnight.py --from 20250326 --to 20250417 \
 
 Progress lines only (no data): `grep -E 'start:|ok in|READY|INCOMPLETE|STOP|ALL DONE' ~/myproject/overnight.log`
 
+## CME futures: direct runner (current method, Dec 2026)
+`engine/cme_direct.sh <YYYYMMDD>` parses one CME day straight from the raw captures in `/db_pcaps/glbx_pcaps/<day>`
+into two Parquet files, for the front-month **ES and NQ** only, level 1 (top of book) plus trades:
+```
+/student_work/$USER/cme_out/cme_trades_<day>.parquet
+/student_work/$USER/cme_out/cme_l1_<day>.parquet
+```
+- **No temporary files.** `mdp3_fast3` reads the `.pcap.zst` files itself and keeps only the ES/NQ SecurityIDs in
+  memory; its output goes through named pipes into pyarrow. Files being written start with a dot.
+- **Contract roll:** before 2025-03-17 it uses the March contracts (ESH5, NQH5), from 03-17 the June contracts
+  (ES, NQ). `cme_secids.txt` (in `/student_work/$USER` or `~/myproject`) must contain `ESH5=`, `NQH5=`, `ES=` and
+  `NQ=`; find the ids with `find_cme_secids.py`.
+- **Gentle on the shared VM:** `nice 19`, idle I/O class, refuses to start if another `mdp3_fast3` of yours is
+  running, if `/student_work` is not mounted, or if free space is low; a watchdog stops a run that grows too big.
+  Threads: `CME_THREADS=16 bash cme_direct.sh <day>` (default 8).
+- **Checks:** a day with fewer than 50,000 trades for ES or NQ is logged as `SUSPECT`. Log: `/student_work/$USER/cme_direct.log`.
+- One full day takes about 30-75 minutes and gives about 200-550 MB of Parquet.
+- `vm/CLAUDE_cme.md` holds the rules for a VM Claude running this. `cme_filter.sh` + `pcap_filter.cpp` are the
+  older two-step method (filter the capture, then parse); kept for reference, not used any more.
+
+Run several days, one after another, in the background:
+```bash
+cd fin556-pcapkit/engine && bash build.sh
+for d in 20250303 20250304; do bash cme_direct.sh $d || break; done
+```
+
 ## Output tables
 | File | Rows | Key columns |
 |---|---|---|
@@ -178,6 +205,8 @@ engine/
   iex_parse.py         IEX TOPS 1.6 / DEEP 1.0 parser (pcap/pcapng, .gz/.zst)
   find_cme_port.py     which CME channel carries a SecurityID
   find_cme_secids.py   busiest SecurityIDs on a channel
+  cme_direct.sh        CME day -> ES/NQ trades + L1 Parquet, no temp files (current CME method)
+  cme_filter.sh, pcap_filter.cpp   older two-step CME method: filter capture, then parse
   fast_feed.py, ndx_combine.py, build.sh, bench_v3.sh
 kit.py, pcap_scan.cpp  earlier capture finder / prefs-driven runner (scan, plan, run)
 CLAUDE.md, CLAUDE_team8.md   rules for AI agents operating this kit on the shared VM
